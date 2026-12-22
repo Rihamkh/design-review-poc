@@ -1,0 +1,56 @@
+name: Request PR Preview
+
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - edited
+      - ready_for_review
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: github.event.pull_request.user.login == 'Rihamkh' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Dispatch trusted PR build
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const number = context.payload.pull_request.number
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: number,
+            })
+            const sameRepository = pr.head.repo?.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase()
+            const eligible =
+              pr.state === 'open' &&
+              pr.base.ref === 'main' &&
+              pr.base.repo.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+              pr.user.login.toLowerCase() === 'rihamkh' &&
+              sameRepository
+            if (!eligible) {
+              core.notice('Skipping PR preview: only open same-repository PRs by Rihamkh targeting main are supported.')
+              return
+            }
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy.yml',
+              ref: 'main',
+              inputs: {
+                mode: 'preview',
+                pull_request: String(pr.number),
+                head_sha: pr.head.sha,
+              },
+            })

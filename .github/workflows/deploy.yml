@@ -5,54 +5,412 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Deployment mode
+        required: false
+        default: main
+        type: choice
+        options:
+          - main
+          - preview
+      pull_request:
+        description: PR number for preview mode
+        required: false
+        type: string
+      head_sha:
+        description: PR commit SHA for preview mode
+        required: false
+        type: string
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - closed
 
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
-  build:
+  build-pr:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'preview'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.validate.outputs.eligible }}
+      number: ${{ steps.validate.outputs.number }}
+      sha: ${{ steps.validate.outputs.sha }}
     steps:
-      - name: Check out repository
+      - name: Validate PR owner, repository, and revision
+        id: validate
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ inputs.pull_request }}
+          PR_SHA: ${{ inputs.head_sha }}
+        with:
+          script: |
+            if (!/^[1-9]\d*$/.test(process.env.PR_NUMBER) || !/^[a-f0-9]{40}$/i.test(process.env.PR_SHA)) {
+              core.setOutput('eligible', 'false')
+              core.notice('Invalid PR preview inputs; skipping build.')
+              return
+            }
+            const number = Number(process.env.PR_NUMBER)
+            if (!Number.isSafeInteger(number)) {
+              core.setOutput('eligible', 'false')
+              return
+            }
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: number,
+            })
+            const repository = `${context.repo.owner}/${context.repo.repo}`.toLowerCase()
+            const eligible =
+              pr.state === 'open' &&
+              pr.base.ref === 'main' &&
+              pr.base.repo.full_name.toLowerCase() === repository &&
+              pr.user.login.toLowerCase() === 'rihamkh' &&
+              pr.head.repo?.full_name.toLowerCase() === repository &&
+              pr.head.sha === process.env.PR_SHA
+            core.setOutput('eligible', String(eligible))
+            if (eligible) {
+              core.setOutput('number', String(pr.number))
+              core.setOutput('sha', pr.head.sha)
+            } else {
+              core.notice('PR is not an open current same-repository revision by Rihamkh targeting main.')
+            }
+
+      - name: Check out validated PR revision
+        if: steps.validate.outputs.eligible == 'true'
         uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.validate.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up Node.js
+        if: steps.validate.outputs.eligible == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-          cache: npm
 
       - name: Install dependencies
+        if: steps.validate.outputs.eligible == 'true'
         run: npm ci
 
-      - name: Fetch Figma snapshots
-        run: npm run figma:fetch
-        env:
-          FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
-
-      - name: Build application
+      - name: Build PR revision
+        if: steps.validate.outputs.eligible == 'true'
         run: npm run build
+        env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/pr-${{ steps.validate.outputs.number }}/
 
-      - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Assemble static preview artifact
+        if: steps.validate.outputs.eligible == 'true'
+        run: |
+          set -eu
+          preview_root="$RUNNER_TEMP/pr-preview"
+          mkdir -p "$preview_root/site" "$preview_root/components"
+          cp -R dist/. "$preview_root/site/"
+          find src/components -mindepth 2 -maxdepth 2 -type f -name preview.json -print0 |
+            while IFS= read -r -d '' metadata; do
+              component="$(basename "$(dirname "$metadata")")"
+              mkdir -p "$preview_root/components/$component"
+              cp "$metadata" "$preview_root/components/$component/preview.json"
+            done
+          touch "$preview_root/components/.keep"
+          node -e 'const fs = require("node:fs"); const [file, number, sha, basePath] = process.argv.slice(1); fs.writeFileSync(file, `${JSON.stringify({ pullRequest: Number(number), headSha: sha, basePath })}\n`)' \
+            "$preview_root/manifest.json" \
+            "$PR_NUMBER" \
+            "$PR_SHA" \
+            "$VITE_BASE_PATH"
+        env:
+          PR_NUMBER: ${{ steps.validate.outputs.number }}
+          PR_SHA: ${{ steps.validate.outputs.sha }}
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/pr-${{ steps.validate.outputs.number }}/
+
+      - name: Upload static preview and metadata
+        if: steps.validate.outputs.eligible == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          path: dist
+          name: pr-preview-${{ steps.validate.outputs.number }}-${{ steps.validate.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-preview
+          if-no-files-found: error
+          retention-days: 90
 
-  deploy:
+  publish:
+    needs: build-pr
+    if: >-
+      always() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'main') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'preview' && needs.build-pr.result == 'success' && needs.build-pr.outputs.eligible == 'true') ||
+        (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'Rihamkh' && github.event.pull_request.head.repo.full_name == github.repository)
+      )
+    runs-on: ubuntu-latest
+    concurrency:
+      group: github-pages-publish
+      cancel-in-progress: false
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    needs: build
+      url: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+      issues: write
       pages: write
       id-token: write
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - name: Check out trusted main code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out Pages storage branch
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: pages
+          persist-credentials: true
+
+      - name: Set up Node.js for trusted build and publishing
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Install trusted dependencies
+        run: npm ci
+        working-directory: trusted
+
+      - name: Fetch main Figma snapshots
+        run: npm run figma:fetch
+        working-directory: trusted
+        env:
+          FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
+
+      - name: Build current main site
+        run: npm run build
+        working-directory: trusted
+
+      - name: Record trusted main revision
+        id: main-sha
+        run: echo "sha=$(git -C trusted rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Download this PR's build artifact
+        if: needs.build-pr.outputs.eligible == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-preview-${{ needs.build-pr.outputs.number }}-${{ needs.build-pr.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/current-pr-preview
+
+      - name: Collect current PR preview artifacts
+        id: collect-prs
+        run: node trusted/scripts/collect-pr-previews.mjs "$RUNNER_TEMP/pr-previews"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_PR_NUMBER: ${{ needs.build-pr.outputs.number }}
+          CURRENT_PR_SHA: ${{ needs.build-pr.outputs.sha }}
+          CURRENT_PR_ARTIFACT_NAME: pr-preview-${{ needs.build-pr.outputs.number }}-${{ needs.build-pr.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          CURRENT_PR_ARTIFACT_ROOT: ${{ runner.temp }}/current-pr-preview
+
+      - name: Fetch Figma snapshots for active PR previews
+        run: node trusted/scripts/fetch-pr-snapshots.mjs "$RUNNER_TEMP/pr-previews" "$RUNNER_TEMP/pr-snapshots"
+        env:
+          FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
+
+      - name: Verify main and PR revisions before staging
+        id: current
+        uses: actions/github-script@v7
+        env:
+          MAIN_SHA: ${{ steps.main-sha.outputs.sha }}
+          PREVIEW_ROOT: ${{ runner.temp }}/pr-previews
+          MODE: ${{ inputs.mode || 'main' }}
+          PR_NUMBER: ${{ needs.build-pr.outputs.number }}
+          PR_SHA: ${{ needs.build-pr.outputs.sha }}
+        with:
+          script: |
+            const { data: branch } = await github.rest.repos.getBranch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              branch: 'main',
+            })
+            let latest = branch.commit.sha === process.env.MAIN_SHA
+            if (process.env.MODE === 'preview') {
+              const { data: triggerPr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: Number(process.env.PR_NUMBER),
+              })
+              latest = latest &&
+                triggerPr.state === 'open' &&
+                triggerPr.user.login.toLowerCase() === 'rihamkh' &&
+                triggerPr.head.repo?.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+                triggerPr.head.sha === process.env.PR_SHA
+            }
+            const builds = JSON.parse(require('node:fs').readFileSync(`${process.env.PREVIEW_ROOT}/publish-builds.json`, 'utf8'))
+            for (const build of builds) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: build.pullRequest,
+              })
+              latest = latest &&
+                pr.state === 'open' &&
+                pr.base.ref === 'main' &&
+                pr.base.repo.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+                pr.user.login.toLowerCase() === 'rihamkh' &&
+                pr.head.repo?.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+                pr.head.sha === build.headSha
+            }
+            core.setOutput('latest', String(latest))
+            if (!latest) core.notice('Main or a PR advanced during snapshot collection; skipping this deployment.')
+
+      - name: Stage complete main and PR site
+        if: steps.current.outputs.latest == 'true'
+        run: |
+          node trusted/scripts/publish-pages.mjs main "$GITHUB_WORKSPACE/trusted/dist" "$GITHUB_WORKSPACE/pages" "$RUNNER_TEMP/pages-artifact" "$ACTIVE_PR_NUMBERS"
+          node trusted/scripts/publish-pages.mjs previews "$RUNNER_TEMP/pr-previews" "$RUNNER_TEMP/pr-snapshots" "$GITHUB_WORKSPACE/pages" "$RUNNER_TEMP/pages-artifact" "$ACTIVE_PR_NUMBERS"
+        env:
+          ACTIVE_PR_NUMBERS: ${{ steps.collect-prs.outputs.active_prs }}
+
+      - name: Recheck all revisions before publishing
+        if: steps.current.outputs.latest == 'true'
+        id: final-current
+        uses: actions/github-script@v7
+        env:
+          MAIN_SHA: ${{ steps.main-sha.outputs.sha }}
+          PREVIEW_ROOT: ${{ runner.temp }}/pr-previews
+          MODE: ${{ inputs.mode || 'main' }}
+          PR_NUMBER: ${{ needs.build-pr.outputs.number }}
+          PR_SHA: ${{ needs.build-pr.outputs.sha }}
+        with:
+          script: |
+            const { data: branch } = await github.rest.repos.getBranch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              branch: 'main',
+            })
+            let latest = branch.commit.sha === process.env.MAIN_SHA
+            if (process.env.MODE === 'preview') {
+              const { data: triggerPr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: Number(process.env.PR_NUMBER),
+              })
+              latest = latest &&
+                triggerPr.state === 'open' &&
+                triggerPr.user.login.toLowerCase() === 'rihamkh' &&
+                triggerPr.head.repo?.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+                triggerPr.head.sha === process.env.PR_SHA
+            }
+            const builds = JSON.parse(require('node:fs').readFileSync(`${process.env.PREVIEW_ROOT}/publish-builds.json`, 'utf8'))
+            for (const build of builds) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: build.pullRequest,
+              })
+              latest = latest &&
+                pr.state === 'open' &&
+                pr.base.ref === 'main' &&
+                pr.base.repo.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+                pr.user.login.toLowerCase() === 'rihamkh' &&
+                pr.head.repo?.full_name.toLowerCase() === `${context.repo.owner}/${context.repo.repo}`.toLowerCase() &&
+                pr.head.sha === build.headSha
+            }
+            core.setOutput('latest', String(latest))
+            if (!latest) core.notice('Main or a PR advanced during assembly; skipping this deployment.')
+
+      - name: Commit Pages storage update
+        if: steps.final-current.outputs.latest == 'true'
+        working-directory: pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          if ! git diff --cached --quiet; then
+            git commit -m "Reconcile full Pages site"
+            git push origin HEAD:gh-pages
+          fi
+
+      - name: Upload complete GitHub Pages artifact
+        if: steps.final-current.outputs.latest == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages-artifact
+
+      - name: Deploy GitHub Pages artifact
+        if: steps.final-current.outputs.latest == 'true'
         uses: actions/deploy-pages@v4
+
+      - name: Create or update active PR preview comments
+        if: steps.final-current.outputs.latest == 'true'
+        uses: actions/github-script@v7
+        env:
+          PREVIEW_ROOT: ${{ runner.temp }}/pr-previews
+        with:
+          script: |
+            const builds = JSON.parse(require('node:fs').readFileSync(`${process.env.PREVIEW_ROOT}/publish-builds.json`, 'utf8'))
+            const marker = '<!-- design-review-poc-preview -->'
+            for (const build of builds) {
+              const number = build.pullRequest
+              const url = `https://${context.repo.owner}.github.io/${context.repo.repo}/pr-${number}/`
+              const body = `${marker}\n**Preview ready:** [Open PR #${number} preview](${url})\n\nDeployed commit: \`${build.headSha}\``
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: number,
+                per_page: 100,
+              })
+              const matches = comments
+                .filter((comment) => comment.user.login === 'github-actions[bot]')
+                .filter((comment) => comment.body.includes(marker))
+                .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+              if (matches.length) {
+                await github.rest.issues.updateComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: matches[0].id, body })
+                for (const duplicate of matches.slice(1)) {
+                  await github.rest.issues.deleteComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: duplicate.id })
+                }
+              } else {
+                await github.rest.issues.createComment({ owner: context.repo.owner, repo: context.repo.repo, issue_number: number, body })
+              }
+            }
+
+      - name: Update closed PR preview comment
+        if: steps.final-current.outputs.latest == 'true' && github.event_name == 'pull_request_target'
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            const number = Number(process.env.PR_NUMBER)
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: number,
+            })
+            if (pr.state !== 'closed') return
+            const marker = '<!-- design-review-poc-preview -->'
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: number,
+              per_page: 100,
+            })
+            const matches = comments
+              .filter((comment) => comment.user.login === 'github-actions[bot]')
+              .filter((comment) => comment.body.includes(marker))
+              .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+            if (matches.length) {
+              const body = `${marker}\n**Preview removed:** PR #${number} is closed.\n\nLast deployed commit: \`${process.env.PR_SHA}\``
+              await github.rest.issues.updateComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: matches[0].id, body })
+              for (const duplicate of matches.slice(1)) {
+                await github.rest.issues.deleteComment({ owner: context.repo.owner, repo: context.repo.repo, comment_id: duplicate.id })
+              }
+            }

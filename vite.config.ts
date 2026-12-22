@@ -3,5 +3,5 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
-  base: '/design-review-poc/',
+  base: process.env.VITE_BASE_PATH || '/design-review-poc/',
 })

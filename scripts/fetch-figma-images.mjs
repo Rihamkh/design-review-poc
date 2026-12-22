@@ -3,7 +3,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const componentsRoot = path.join(projectRoot, 'src', 'components')
+const componentsRoot = path.resolve(
+  process.env.FIGMA_COMPONENTS_ROOT || path.join(projectRoot, 'src', 'components'),
+)
 const outputRoot = path.resolve(projectRoot, 'public', 'figma')
 const figmaApi = 'https://api.figma.com/v1/images'
 
@@ -281,12 +283,17 @@ async function main() {
     return
   }
 
+  const groups = groupRequests(variants)
+  if (process.argv.includes('--validate-only')) {
+    console.log(`Validated ${variants.length} Figma snapshot mapping(s).`)
+    return
+  }
+
   const token = process.env.FIGMA_TOKEN
   if (!token?.trim()) {
     throw new Error('FIGMA_TOKEN is required to download configured Figma snapshots.')
   }
 
-  const groups = groupRequests(variants)
   for (const group of groups) {
     const images = await requestImageExports(group, token)
     for (const variant of group.variants) {
