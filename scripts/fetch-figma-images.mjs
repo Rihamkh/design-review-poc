@@ -14,6 +14,8 @@ const cacheRoot = process.env.FIGMA_CACHE_ROOT
 const forceRefresh = ['1', 'true'].includes(process.env.FIGMA_REFRESH?.toLowerCase())
 const figmaApi = 'https://api.figma.com/v1/images'
 const exportSettings = { format: 'png', scale: 1 }
+const requestTimeoutMs = 30_000
+const maxRetryAfterMs = 30_000
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -220,6 +222,8 @@ async function restoreCachedImage(variant) {
   }
 
   if (
+    !isRecord(metadata) ||
+    !isRecord(metadata.identity) ||
     JSON.stringify(metadata.identity) !== JSON.stringify(paths.identity) ||
     metadata.sha256 !== createHash('sha256').update(image).digest('hex') ||
     !isPng(image)
@@ -257,13 +261,23 @@ async function saveCachedImage(variant, image) {
 
 function retryDelay(response, attempt) {
   const retryAfter = response.headers.get('retry-after')?.trim()
+  let delay
   if (retryAfter) {
     const seconds = Number(retryAfter)
-    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
-    const retryAt = Date.parse(retryAfter)
-    if (Number.isFinite(retryAt)) return Math.max(0, retryAt - Date.now())
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      delay = seconds * 1000
+    } else {
+      const retryAt = Date.parse(retryAfter)
+      if (Number.isFinite(retryAt)) delay = Math.max(0, retryAt - Date.now())
+    }
   }
-  return attempt * 1000
+  delay ??= attempt * 1000
+  if (delay > maxRetryAfterMs) {
+    throw new Error(
+      `Figma requested Retry-After of ${Math.ceil(delay / 1000)} seconds, exceeding the 30-second limit; stopping instead of retrying early.`,
+    )
+  }
+  return delay
 }
 
 async function requestImageExports(group, token) {
@@ -278,17 +292,22 @@ async function requestImageExports(group, token) {
 
   let response
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    console.info(`Figma API request ${attempt}/3: ${group.variants.length} node(s), file ${group.fileKey}.`)
     try {
       response = await fetch(url, {
         headers: { 'X-Figma-Token': token, Accept: 'application/json' },
+        signal: AbortSignal.timeout(requestTimeoutMs),
       })
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       throw new Error(`Figma image export request failed: ${reason}`)
     }
 
-    if (response.status !== 429 || attempt === 3) break
-    await new Promise((resolve) => setTimeout(resolve, retryDelay(response, attempt)))
+    if (response.status !== 429) break
+    const delay = retryDelay(response, attempt)
+    console.warn(`Figma API returned HTTP 429; Retry-After delay is ${delay}ms.`)
+    if (attempt === 3) break
+    await new Promise((resolve) => setTimeout(resolve, delay))
   }
 
   if (response.status === 401 || response.status === 403) {
@@ -327,26 +346,26 @@ async function downloadImage(imageUrl, variant) {
   try {
     parsedUrl = new URL(imageUrl)
   } catch {
-    throw new Error(`Figma returned an invalid image URL for node ${nodeId}.`)
+    throw new Error(`Figma returned an invalid image URL for node ${variant.nodeId}.`)
   }
   if (parsedUrl.protocol !== 'https:') {
-    throw new Error(`Figma returned a non-HTTPS image URL for node ${nodeId}.`)
+    throw new Error(`Figma returned a non-HTTPS image URL for node ${variant.nodeId}.`)
   }
 
   let response
   try {
-    response = await fetch(parsedUrl)
+    response = await fetch(parsedUrl, { signal: AbortSignal.timeout(requestTimeoutMs) })
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(`Image download failed for Figma node ${nodeId}: ${reason}`)
+    throw new Error(`Image download failed for Figma node ${variant.nodeId}: ${reason}`)
   }
   if (!response.ok) {
-    throw new Error(`Image download failed for Figma node ${nodeId} with HTTP ${response.status}.`)
+    throw new Error(`Image download failed for Figma node ${variant.nodeId} with HTTP ${response.status}.`)
   }
 
   const contentType = response.headers.get('content-type')
   if (contentType && !contentType.toLowerCase().startsWith('image/')) {
-    throw new Error(`Figma node ${nodeId} did not return an image.`)
+    throw new Error(`Figma node ${variant.nodeId} did not return an image.`)
   }
   const image = Buffer.from(await response.arrayBuffer())
   if (image.length === 0) {
@@ -390,7 +409,12 @@ async function main() {
   for (const group of groups) {
     const missing = []
     for (const variant of group.variants) {
-      if (!(await restoreCachedImage(variant))) missing.push(variant)
+      if (await restoreCachedImage(variant)) {
+        console.info(`Figma cache hit: ${variant.componentName}/${variant.variantId}.png`)
+      } else {
+        console.info(`Figma cache miss: ${variant.componentName}/${variant.variantId}.png`)
+        missing.push(variant)
+      }
     }
     if (missing.length === 0) continue
     if (!token?.trim()) {
