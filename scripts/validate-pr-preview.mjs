@@ -2,6 +2,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 
 const [artifactArgument, pullRequestArgument, headShaArgument] = process.argv.slice(2)
+const cleanupOnly = process.argv.includes('--cleanup')
 
 function fail(message) {
   throw new Error(message)
@@ -46,11 +47,23 @@ async function main() {
   await validateTree(artifactRoot)
 
   const manifest = JSON.parse(await readFile(path.join(artifactRoot, 'manifest.json'), 'utf8'))
+  if (
+    cleanupOnly &&
+    manifest.operation === 'cleanup' &&
+    manifest.pullRequest === pullRequest &&
+    manifest.headSha === headShaArgument &&
+    (await readdir(artifactRoot)).length === 1
+  ) {
+    console.log(`Validated cleanup artifact for PR #${pullRequest}.`)
+    return
+  }
+
   const repositoryName = process.env.GITHUB_REPOSITORY?.split('/')[1]
   const expectedBasePath = repositoryName
     ? `/${repositoryName}/pr-${pullRequest}/`
     : undefined
   if (
+    manifest.operation !== 'preview' ||
     manifest.pullRequest !== pullRequest ||
     manifest.headSha !== headShaArgument ||
     manifest.basePath !== expectedBasePath
