@@ -174,12 +174,18 @@ async function main() {
         stdio: 'inherit',
         env: validationEnv,
       })
-      execFileSync(process.execPath, [figmaValidator, '--validate-only'], {
-        stdio: 'inherit',
-        env: { ...validationEnv, FIGMA_COMPONENTS_ROOT: path.join(previewDirectory, 'components') },
-      })
+      const manifest = JSON.parse(await readFile(path.join(previewDirectory, 'manifest.json'), 'utf8'))
+      if (manifest.changedComponents.length === 0) {
+        console.log(`PR #${build.pullRequest} changes no components; skipping Figma metadata validation.`)
+      } else {
+        execFileSync(process.execPath, [figmaValidator, '--validate-only'], {
+          stdio: 'inherit',
+          env: { ...validationEnv, FIGMA_COMPONENTS_ROOT: path.join(previewDirectory, 'components') },
+        })
+      }
       validatedBuilds.push({
         ...build,
+        changedComponents: manifest.changedComponents,
         basePath: `/${repository.split('/')[1]}/pr-${build.pullRequest}/`,
       })
     } catch {

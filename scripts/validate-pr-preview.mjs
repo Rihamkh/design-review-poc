@@ -95,19 +95,24 @@ async function main() {
 
   const componentsRoot = path.join(artifactRoot, 'components')
   const componentsInfo = await lstat(componentsRoot).catch(() => undefined)
-  if (!componentsInfo?.isDirectory() || componentsInfo.isSymbolicLink()) {
+  if (!componentsInfo && manifest.changedComponents.length > 0) {
     fail('PR component metadata directory is missing.')
   }
-  const changedComponents = new Set(manifest.changedComponents)
-  for (const entry of await readdir(componentsRoot, { withFileTypes: true })) {
-    if (entry.name === '.keep') continue
-    if (!entry.isDirectory() || !changedComponents.has(entry.name)) {
-      fail(`PR metadata contains an unlisted or invalid component directory: ${entry.name}`)
+  if (componentsInfo) {
+    if (!componentsInfo.isDirectory() || componentsInfo.isSymbolicLink()) {
+      fail('PR component metadata path is not a safe directory.')
     }
-    const metadataPath = path.join(componentsRoot, entry.name, 'preview.json')
-    const metadataInfo = await lstat(metadataPath).catch(() => undefined)
-    if (!metadataInfo?.isFile() || metadataInfo.isSymbolicLink()) {
-      fail(`PR component metadata is missing or unsafe: ${entry.name}/preview.json`)
+    const changedComponents = new Set(manifest.changedComponents)
+    for (const entry of await readdir(componentsRoot, { withFileTypes: true })) {
+      if (entry.name === '.keep') continue
+      if (!entry.isDirectory() || !changedComponents.has(entry.name)) {
+        fail(`PR metadata contains an unlisted or invalid component directory: ${entry.name}`)
+      }
+      const metadataPath = path.join(componentsRoot, entry.name, 'preview.json')
+      const metadataInfo = await lstat(metadataPath).catch(() => undefined)
+      if (!metadataInfo?.isFile() || metadataInfo.isSymbolicLink()) {
+        fail(`PR component metadata is missing or unsafe: ${entry.name}/preview.json`)
+      }
     }
   }
   console.log(`Validated preview artifact for PR #${pullRequest} at ${headShaArgument}.`)
