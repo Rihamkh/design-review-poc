@@ -12,6 +12,20 @@ export default function ComponentReview({ entry }: ComponentReviewProps) {
   // Fall back to the first variant if the selected one was removed by an edit.
   const variant =
     metadata.variants.find(({ id }) => id === variantId) ?? metadata.variants[0]
+  const figmaSnapshotSrc =
+    metadata.figmaFileKey && variant.figmaNodeId
+      ? `${import.meta.env.BASE_URL}figma/${encodeURIComponent(entry.id)}/${encodeURIComponent(variant.id)}.png`
+      : undefined
+  const figmaUrl =
+    metadata.figmaFileKey && variant.figmaNodeId
+      ? `https://www.figma.com/design/${encodeURIComponent(metadata.figmaFileKey)}?${new URLSearchParams({
+          'node-id': variant.figmaNodeId.replace(':', '-'),
+          ...(metadata.figmaVersionId
+            ? { 'version-id': metadata.figmaVersionId }
+            : {}),
+        })}`
+      : undefined
+  const [unavailableSnapshot, setUnavailableSnapshot] = useState<string>()
 
   return (
     <>
@@ -39,9 +53,31 @@ export default function ComponentReview({ entry }: ComponentReviewProps) {
         <section className="review-panel" aria-labelledby="figma-heading">
           <h3 id="figma-heading" className="review-panel__title">
             Figma Design
+            {figmaUrl && (
+              <a href={figmaUrl} target="_blank" rel="noreferrer">
+                Open in Figma
+              </a>
+            )}
           </h3>
-          <div className="review-panel__canvas review-panel__canvas--empty">
-            <p>Figma snapshot not connected yet</p>
+          <div
+            className={`review-panel__canvas${!figmaSnapshotSrc || unavailableSnapshot === figmaSnapshotSrc ? ' review-panel__canvas--empty' : ''}`}
+          >
+            {!metadata.figmaFileKey ? (
+              <p>Figma snapshot not connected yet</p>
+            ) : !figmaSnapshotSrc ? (
+              <p>No Figma node is mapped to this variant.</p>
+            ) : unavailableSnapshot === figmaSnapshotSrc ? (
+              <p role="status">
+                Figma snapshot unavailable. The latest deployment may not include this export.
+              </p>
+            ) : (
+              <img
+                className="review-panel__snapshot"
+                src={figmaSnapshotSrc}
+                alt={`${entry.name} ${variant.name} Figma design`}
+                onError={() => setUnavailableSnapshot(figmaSnapshotSrc)}
+              />
+            )}
           </div>
         </section>
 

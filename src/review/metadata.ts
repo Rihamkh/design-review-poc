@@ -4,14 +4,16 @@ export interface PreviewVariant {
   id: string
   name: string
   props: PreviewProps
+  figmaNodeId?: string
 }
 
 /**
- * Shape of a component's preview.json. Unknown fields are ignored, so Figma
- * details can be added to the files first and to these types when needed.
+ * Shape of a component's preview.json, including optional Figma export metadata.
  */
 export interface PreviewMetadata {
   name: string
+  figmaFileKey?: string
+  figmaVersionId?: string
   variants: PreviewVariant[]
 }
 
@@ -44,8 +46,19 @@ export function parseMetadata(source: string): MetadataResult {
   const variants: PreviewVariant[] = []
   const seenIds = new Set<string>()
   const name = isNonEmptyString(data.name) ? data.name : ''
+  const figmaFileKey = data.figmaFileKey
+  const figmaVersionId = data.figmaVersionId
 
   if (!name) errors.push('"name" must be a non-empty string.')
+  if (figmaFileKey !== undefined && !isNonEmptyString(figmaFileKey)) {
+    errors.push('"figmaFileKey" must be a non-empty string when provided.')
+  }
+  if (figmaVersionId !== undefined && !isNonEmptyString(figmaVersionId)) {
+    errors.push('"figmaVersionId" must be a non-empty string when provided.')
+  }
+  if (figmaVersionId !== undefined && !isNonEmptyString(figmaFileKey)) {
+    errors.push('"figmaVersionId" requires "figmaFileKey".')
+  }
 
   if (!Array.isArray(data.variants) || data.variants.length === 0) {
     errors.push('"variants" must be a non-empty array.')
@@ -57,7 +70,7 @@ export function parseMetadata(source: string): MetadataResult {
         return
       }
 
-      const { id, name: variantName, props } = variant
+      const { id, name: variantName, props, figmaNodeId } = variant
       if (!isNonEmptyString(id)) {
         errors.push(`"${path}.id" must be a non-empty string.`)
       } else if (seenIds.has(id)) {
@@ -71,14 +84,33 @@ export function parseMetadata(source: string): MetadataResult {
       if (!isRecord(props)) {
         errors.push(`"${path}.props" must be an object.`)
       }
+      if (figmaNodeId !== undefined && !isNonEmptyString(figmaNodeId)) {
+        errors.push(`"${path}.figmaNodeId" must be a non-empty string when provided.`)
+      }
+      if (figmaNodeId !== undefined && !isNonEmptyString(figmaFileKey)) {
+        errors.push(`"${path}.figmaNodeId" requires "figmaFileKey".`)
+      }
 
       if (isNonEmptyString(id) && isNonEmptyString(variantName) && isRecord(props)) {
-        variants.push({ id, name: variantName, props })
+        variants.push({
+          id,
+          name: variantName,
+          props,
+          ...(isNonEmptyString(figmaNodeId) ? { figmaNodeId } : {}),
+        })
       }
     })
   }
 
   return errors.length > 0
     ? { ok: false, errors }
-    : { ok: true, metadata: { name, variants } }
+    : {
+        ok: true,
+        metadata: {
+          name,
+          variants,
+          ...(isNonEmptyString(figmaFileKey) ? { figmaFileKey } : {}),
+          ...(isNonEmptyString(figmaVersionId) ? { figmaVersionId } : {}),
+        },
+      }
 }
