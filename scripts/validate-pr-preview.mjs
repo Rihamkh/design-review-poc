@@ -70,6 +70,17 @@ async function main() {
   ) {
     fail('The PR preview manifest does not match the validated PR revision.')
   }
+  if (
+    !Array.isArray(manifest.changedComponents) ||
+    manifest.changedComponents.some(
+      (component) =>
+        typeof component !== 'string' ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(component),
+    ) ||
+    new Set(manifest.changedComponents).size !== manifest.changedComponents.length
+  ) {
+    fail('The changed component list is missing or invalid.')
+  }
 
   const siteRoot = path.join(artifactRoot, 'site')
   const siteInfo = await lstat(siteRoot).catch(() => undefined)
@@ -84,8 +95,25 @@ async function main() {
 
   const componentsRoot = path.join(artifactRoot, 'components')
   const componentsInfo = await lstat(componentsRoot).catch(() => undefined)
-  if (!componentsInfo?.isDirectory() || componentsInfo.isSymbolicLink()) {
+  if (!componentsInfo && manifest.changedComponents.length > 0) {
     fail('PR component metadata directory is missing.')
+  }
+  if (componentsInfo) {
+    if (!componentsInfo.isDirectory() || componentsInfo.isSymbolicLink()) {
+      fail('PR component metadata path is not a safe directory.')
+    }
+    const changedComponents = new Set(manifest.changedComponents)
+    for (const entry of await readdir(componentsRoot, { withFileTypes: true })) {
+      if (entry.name === '.keep') continue
+      if (!entry.isDirectory() || !changedComponents.has(entry.name)) {
+        fail(`PR metadata contains an unlisted or invalid component directory: ${entry.name}`)
+      }
+      const metadataPath = path.join(componentsRoot, entry.name, 'preview.json')
+      const metadataInfo = await lstat(metadataPath).catch(() => undefined)
+      if (!metadataInfo?.isFile() || metadataInfo.isSymbolicLink()) {
+        fail(`PR component metadata is missing or unsafe: ${entry.name}/preview.json`)
+      }
+    }
   }
   console.log(`Validated preview artifact for PR #${pullRequest} at ${headShaArgument}.`)
 }

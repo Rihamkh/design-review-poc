@@ -5,8 +5,31 @@ import { registry } from './review/registry'
 import type { RegistryEntry } from './review/registry'
 import './App.css'
 
-function renderEntry(entry: RegistryEntry | undefined) {
+const changedComponentIds = (() => {
+  const serializedIds = import.meta.env.VITE_REVIEW_COMPONENTS
+  if (serializedIds === undefined) return undefined
+
+  try {
+    const ids: unknown = JSON.parse(serializedIds)
+    if (Array.isArray(ids) && ids.every((id) => typeof id === 'string')) {
+      return new Set(ids)
+    }
+  } catch {
+    return new Set<string>()
+  }
+  return new Set<string>()
+})()
+
+function renderEntry(entry: RegistryEntry | undefined, isPrPreview: boolean) {
   if (!entry) {
+    if (isPrPreview) {
+      return (
+        <>
+          <h2 className="review-title">No changed components</h2>
+          <p>This pull request does not change any components under src/components.</p>
+        </>
+      )
+    }
     return (
       <>
         <h2 className="review-title">No components yet</h2>
@@ -36,8 +59,11 @@ function renderEntry(entry: RegistryEntry | undefined) {
 
 export default function App() {
   const [selectedId, setSelectedId] = useState<string>()
+  const entries = changedComponentIds
+    ? registry.filter((entry) => changedComponentIds.has(entry.id))
+    : registry
   const selected =
-    registry.find((entry) => entry.id === selectedId) ?? registry[0]
+    entries.find((entry) => entry.id === selectedId) ?? entries[0]
 
   return (
     <div className="review-app">
@@ -48,12 +74,12 @@ export default function App() {
         <h1>Design System Review</h1>
       </header>
       <Sidebar
-        entries={registry}
+        entries={entries}
         selectedId={selected?.id}
         onSelect={setSelectedId}
       />
       <main id="main" className="review-main" tabIndex={-1}>
-        {renderEntry(selected)}
+        {renderEntry(selected, changedComponentIds !== undefined)}
       </main>
     </div>
   )

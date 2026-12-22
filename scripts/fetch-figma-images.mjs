@@ -1,4 +1,5 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -7,7 +8,14 @@ const componentsRoot = path.resolve(
   process.env.FIGMA_COMPONENTS_ROOT || path.join(projectRoot, 'src', 'components'),
 )
 const outputRoot = path.resolve(projectRoot, 'public', 'figma')
+const cacheRoot = process.env.FIGMA_CACHE_ROOT
+  ? path.resolve(process.env.FIGMA_CACHE_ROOT)
+  : undefined
+const forceRefresh = ['1', 'true'].includes(process.env.FIGMA_REFRESH?.toLowerCase())
 const figmaApi = 'https://api.figma.com/v1/images'
+const exportSettings = { format: 'png', scale: 1 }
+const requestTimeoutMs = 30_000
+const maxRetryAfterMs = 30_000
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -167,6 +175,111 @@ function groupRequests(variants) {
   return [...groups.values()]
 }
 
+function cacheIdentity(variant) {
+  return {
+    fileKey: variant.fileKey,
+    nodeId: variant.nodeId,
+    versionId: variant.versionId ?? null,
+    ...exportSettings,
+  }
+}
+
+function cachePaths(variant) {
+  const identity = cacheIdentity(variant)
+  const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex')
+  return {
+    image: path.join(cacheRoot, `${key}.png`),
+    metadata: path.join(cacheRoot, `${key}.json`),
+    identity,
+  }
+}
+
+function isPng(image) {
+  return image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+}
+
+async function restoreCachedImage(variant) {
+  if (!cacheRoot || forceRefresh) return false
+  const paths = cachePaths(variant)
+  let image
+  let metadata
+  try {
+    const [imageInfo, metadataInfo] = await Promise.all([
+      lstat(paths.image),
+      lstat(paths.metadata),
+    ])
+    if (!imageInfo.isFile() || imageInfo.isSymbolicLink() || !metadataInfo.isFile() || metadataInfo.isSymbolicLink()) {
+      return false
+    }
+    ;[image, metadata] = await Promise.all([
+      readFile(paths.image),
+      readFile(paths.metadata, 'utf8').then(JSON.parse),
+    ])
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false
+    if (error instanceof SyntaxError) return false
+    throw error
+  }
+
+  if (
+    !isRecord(metadata) ||
+    !isRecord(metadata.identity) ||
+    JSON.stringify(metadata.identity) !== JSON.stringify(paths.identity) ||
+    metadata.sha256 !== createHash('sha256').update(image).digest('hex') ||
+    !isPng(image)
+  ) {
+    return false
+  }
+
+  await mkdir(path.dirname(variant.outputPath), { recursive: true })
+  await copyFile(paths.image, variant.outputPath)
+  return true
+}
+
+async function saveCachedImage(variant, image) {
+  if (!cacheRoot) return
+  const paths = cachePaths(variant)
+  await mkdir(cacheRoot, { recursive: true })
+  const suffix = `${process.pid}.tmp`
+  const imageTemp = `${paths.image}.${suffix}`
+  const metadataTemp = `${paths.metadata}.${suffix}`
+  try {
+    await writeFile(imageTemp, image)
+    await writeFile(metadataTemp, JSON.stringify({
+      identity: paths.identity,
+      sha256: createHash('sha256').update(image).digest('hex'),
+    }))
+    await rename(imageTemp, paths.image)
+    await rename(metadataTemp, paths.metadata)
+  } finally {
+    await Promise.all([
+      rm(imageTemp, { force: true }),
+      rm(metadataTemp, { force: true }),
+    ])
+  }
+}
+
+function retryDelay(response, attempt) {
+  const retryAfter = response.headers.get('retry-after')?.trim()
+  let delay
+  if (retryAfter) {
+    const seconds = Number(retryAfter)
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      delay = seconds * 1000
+    } else {
+      const retryAt = Date.parse(retryAfter)
+      if (Number.isFinite(retryAt)) delay = Math.max(0, retryAt - Date.now())
+    }
+  }
+  delay ??= attempt * 1000
+  if (delay > maxRetryAfterMs) {
+    throw new Error(
+      `Figma requested Retry-After of ${Math.ceil(delay / 1000)} seconds, exceeding the 30-second limit; stopping instead of retrying early.`,
+    )
+  }
+  return delay
+}
+
 async function requestImageExports(group, token) {
   const url = new URL(`${figmaApi}/${encodeURIComponent(group.fileKey)}`)
   url.searchParams.set(
@@ -179,20 +292,21 @@ async function requestImageExports(group, token) {
 
   let response
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    console.info(`Figma API request ${attempt}/3: ${group.variants.length} node(s), file ${group.fileKey}.`)
     try {
       response = await fetch(url, {
         headers: { 'X-Figma-Token': token, Accept: 'application/json' },
+        signal: AbortSignal.timeout(requestTimeoutMs),
       })
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       throw new Error(`Figma image export request failed: ${reason}`)
     }
 
-    if (response.status !== 429 || attempt === 3) break
-    const retryAfter = Number(response.headers.get('retry-after'))
-    const delay = Number.isFinite(retryAfter) && retryAfter > 0
-      ? Math.min(retryAfter * 1000, 30_000)
-      : attempt * 1000
+    if (response.status !== 429) break
+    const delay = retryDelay(response, attempt)
+    console.warn(`Figma API returned HTTP 429; Retry-After delay is ${delay}ms.`)
+    if (attempt === 3) break
     await new Promise((resolve) => setTimeout(resolve, delay))
   }
 
@@ -227,42 +341,43 @@ async function requestImageExports(group, token) {
   return result.images
 }
 
-async function downloadImage(imageUrl, outputPath, nodeId) {
+async function downloadImage(imageUrl, variant) {
   let parsedUrl
   try {
     parsedUrl = new URL(imageUrl)
   } catch {
-    throw new Error(`Figma returned an invalid image URL for node ${nodeId}.`)
+    throw new Error(`Figma returned an invalid image URL for node ${variant.nodeId}.`)
   }
   if (parsedUrl.protocol !== 'https:') {
-    throw new Error(`Figma returned a non-HTTPS image URL for node ${nodeId}.`)
+    throw new Error(`Figma returned a non-HTTPS image URL for node ${variant.nodeId}.`)
   }
 
   let response
   try {
-    response = await fetch(parsedUrl)
+    response = await fetch(parsedUrl, { signal: AbortSignal.timeout(requestTimeoutMs) })
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(`Image download failed for Figma node ${nodeId}: ${reason}`)
+    throw new Error(`Image download failed for Figma node ${variant.nodeId}: ${reason}`)
   }
   if (!response.ok) {
-    throw new Error(`Image download failed for Figma node ${nodeId} with HTTP ${response.status}.`)
+    throw new Error(`Image download failed for Figma node ${variant.nodeId} with HTTP ${response.status}.`)
   }
 
   const contentType = response.headers.get('content-type')
   if (contentType && !contentType.toLowerCase().startsWith('image/')) {
-    throw new Error(`Figma node ${nodeId} did not return an image.`)
+    throw new Error(`Figma node ${variant.nodeId} did not return an image.`)
   }
   const image = Buffer.from(await response.arrayBuffer())
   if (image.length === 0) {
-    throw new Error(`Figma returned an empty image for node ${nodeId}.`)
+    throw new Error(`Figma returned an empty image for node ${variant.nodeId}.`)
   }
-  if (!image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-    throw new Error(`Figma returned an invalid PNG image for node ${nodeId}.`)
+  if (!isPng(image)) {
+    throw new Error(`Figma returned an invalid PNG image for node ${variant.nodeId}.`)
   }
 
-  await mkdir(path.dirname(outputPath), { recursive: true })
-  await writeFile(outputPath, image)
+  await mkdir(path.dirname(variant.outputPath), { recursive: true })
+  await writeFile(variant.outputPath, image)
+  await saveCachedImage(variant, image)
 }
 
 async function main() {
@@ -290,18 +405,29 @@ async function main() {
   }
 
   const token = process.env.FIGMA_TOKEN
-  if (!token?.trim()) {
-    throw new Error('FIGMA_TOKEN is required to download configured Figma snapshots.')
-  }
 
   for (const group of groups) {
-    const images = await requestImageExports(group, token)
+    const missing = []
     for (const variant of group.variants) {
+      if (await restoreCachedImage(variant)) {
+        console.info(`Figma cache hit: ${variant.componentName}/${variant.variantId}.png`)
+      } else {
+        console.info(`Figma cache miss: ${variant.componentName}/${variant.variantId}.png`)
+        missing.push(variant)
+      }
+    }
+    if (missing.length === 0) continue
+    if (!token?.trim()) {
+      throw new Error('FIGMA_TOKEN is required to download uncached Figma snapshots.')
+    }
+
+    const images = await requestImageExports({ ...group, variants: missing }, token)
+    for (const variant of missing) {
       const imageUrl = images[variant.nodeId]
       if (typeof imageUrl !== 'string' || imageUrl === '') {
         throw new Error(`Figma returned no image for node ${variant.nodeId}.`)
       }
-      await downloadImage(imageUrl, variant.outputPath, variant.nodeId)
+      await downloadImage(imageUrl, variant)
       console.log(`Fetched ${variant.componentName}/${variant.variantId}.png`)
     }
   }

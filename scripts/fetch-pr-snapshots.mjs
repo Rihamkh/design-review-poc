@@ -53,6 +53,26 @@ async function main() {
     const outputDirectory = path.resolve(snapshotRoot, `pr-${number}`)
     if (!within(snapshotRoot, outputDirectory)) fail('Snapshot output escapes RUNNER_TEMP.')
     await mkdir(outputDirectory, { recursive: true })
+    if (!Array.isArray(build.changedComponents)) {
+      fail(`Validated build for PR #${number} is missing its changed-component list.`)
+    }
+    if (build.changedComponents.length === 0) {
+      const componentInfo = await lstat(componentRoot).catch(() => undefined)
+      if (componentInfo && (!componentInfo.isDirectory() || componentInfo.isSymbolicLink())) {
+        fail(`PR #${number} has an unsafe empty component metadata path.`)
+      }
+      if (componentInfo) {
+        const entries = (await readdir(componentRoot)).filter((entry) => entry !== '.keep')
+        if (entries.length > 0) fail(`PR #${number} has metadata despite an empty changed-component list.`)
+      }
+      console.log(`PR #${number} changes no components; skipping Figma snapshot fetch.`)
+      publishable.push(build)
+      continue
+    }
+    const componentInfo = await lstat(componentRoot).catch(() => undefined)
+    if (!componentInfo?.isDirectory() || componentInfo.isSymbolicLink()) {
+      fail(`PR #${number} is missing metadata for its changed components.`)
+    }
     await rm(generatedImages, { recursive: true, force: true })
 
     try {
