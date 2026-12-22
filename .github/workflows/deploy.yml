@@ -121,8 +121,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-      pull-requests: read
-      issues: write
+      pull-requests: write
       pages: write
       id-token: write
     steps:
