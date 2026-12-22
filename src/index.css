@@ -1,0 +1,26 @@
+:root {
+  --text: #1c2024;
+  --text-muted: #60646c;
+  --surface: #fff;
+  --surface-subtle: #f9f9fb;
+  --border: #d9d9e0;
+  --border-strong: #80838d;
+  --accent: #3451b2;
+  --accent-subtle: #edf2fe;
+
+  color-scheme: light;
+  color: var(--text);
+  background: var(--surface-subtle);
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}

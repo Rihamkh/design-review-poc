@@ -1,0 +1,20 @@
+{
+  "name": "Button",
+  "variants": [
+    {
+      "id": "primary",
+      "name": "Primary",
+      "props": { "variant": "primary", "children": "Save changes" }
+    },
+    {
+      "id": "secondary",
+      "name": "Secondary",
+      "props": { "variant": "secondary", "children": "Cancel" }
+    },
+    {
+      "id": "disabled",
+      "name": "Disabled",
+      "props": { "variant": "primary", "disabled": true, "children": "Save changes" }
+    }
+  ]
+}

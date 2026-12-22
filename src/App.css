@@ -1,0 +1,265 @@
+.review-app {
+  display: grid;
+  grid-template: auto 1fr / 16rem minmax(0, 1fr);
+  min-height: 100svh;
+}
+
+.review-app :is(a, input):focus-visible,
+.review-nav__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.review-skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 1;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.review-skip-link:not(:focus) {
+  transform: translateY(-200%);
+}
+
+/* Header */
+
+.review-header {
+  grid-column: 1 / -1;
+  padding: 0.875rem 1.5rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.review-header h1 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/* Sidebar */
+
+.review-sidebar {
+  padding: 1.25rem 1rem;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.review-search__label {
+  display: block;
+  margin-bottom: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.review-search__input {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.review-sidebar__count {
+  margin: 1rem 0 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.review-nav {
+  display: grid;
+  gap: 0.125rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-nav__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.review-nav__item:hover {
+  background: #f0f0f3;
+}
+
+.review-nav__item[aria-current] {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.review-nav__issue {
+  color: #9b1c1c;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+/* Main content */
+
+.review-main {
+  padding: 1.5rem;
+}
+
+.review-main:focus {
+  outline: none;
+}
+
+.review-title {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.review-variants {
+  min-width: 0;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  border: 0;
+}
+
+.review-variants legend {
+  margin-bottom: 0.375rem;
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.review-variants__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.review-variants__option {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.review-variants__option:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.review-variants__option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.review-panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.review-panel {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.review-panel__title {
+  margin: 0;
+  padding: 0.625rem 1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.review-panel__canvas {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 20rem;
+  padding: 1.5rem;
+  overflow: auto;
+}
+
+.review-panel__canvas--empty {
+  border-radius: 0 0 8px 8px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.review-issue {
+  padding: 1rem;
+  border: 1px solid #d13415;
+  border-radius: 8px;
+  background: #fff8f7;
+  overflow-wrap: anywhere;
+}
+
+.review-issue p,
+.review-issue ul {
+  margin: 0;
+}
+
+.review-issue ul {
+  padding-left: 1.25rem;
+}
+
+.review-issue .review-issue__title {
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+@media (max-width: 60rem) {
+  .review-panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .review-panel__canvas {
+    min-height: 12rem;
+  }
+}
+
+@media (max-width: 44rem) {
+  .review-app {
+    grid-template: auto auto 1fr / minmax(0, 1fr);
+  }
+
+  .review-sidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .review-header,
+  .review-main {
+    padding-inline: 1rem;
+  }
+
+  .review-nav__item,
+  .review-variants__option {
+    min-height: 3rem;
+  }
+}

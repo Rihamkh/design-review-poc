@@ -1,0 +1,26 @@
+.ds-badge {
+  display: inline-block;
+  padding: 0.125rem 0.625rem;
+  border-radius: 999px;
+  font: 500 0.875rem/1.5 system-ui, sans-serif;
+}
+
+.ds-badge--default {
+  background: #e8e8ec;
+  color: #3a3f4a;
+}
+
+.ds-badge--success {
+  background: #dff3e4;
+  color: #1a5c2e;
+}
+
+.ds-badge--warning {
+  background: #fdf0c8;
+  color: #6b4a00;
+}
+
+.ds-badge--error {
+  background: #fde4e4;
+  color: #9b1c1c;
+}
