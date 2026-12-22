@@ -1,0 +1,1 @@
+import{t as e}from"./index-Cm5GSOT_.js";var t=e();function n({variant:e=`primary`,type:n=`button`,className:r,...i}){let a=[`ds-button`,`ds-button--${e}`,r].filter(Boolean).join(` `);return(0,t.jsx)(`button`,{...i,type:n,className:a})}export{n as default};
