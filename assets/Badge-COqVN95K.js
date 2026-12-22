@@ -1,0 +1,1 @@
+import{t as e}from"./index-CO94E1_5.js";var t=e();function n({variant:e=`default`,className:n,...r}){let i=[`ds-badge`,`ds-badge--${e}`,n].filter(Boolean).join(` `);return(0,t.jsx)(`span`,{...r,className:i})}export{n as default};
