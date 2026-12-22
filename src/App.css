@@ -229,6 +229,16 @@
   object-fit: contain;
 }
 
+.review-snapshot-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .review-issue {
   padding: 1rem;
   border: 1px solid #d13415;

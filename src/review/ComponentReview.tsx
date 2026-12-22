@@ -9,13 +9,18 @@ interface ComponentReviewProps {
 export default function ComponentReview({ entry }: ComponentReviewProps) {
   const { Component, metadata } = entry
   const [variantId, setVariantId] = useState(metadata.variants[0].id)
+  const [snapshotRetry, setSnapshotRetry] = useState(0)
+  const [unavailableSnapshot, setUnavailableSnapshot] = useState<string>()
   // Fall back to the first variant if the selected one was removed by an edit.
   const variant =
     metadata.variants.find(({ id }) => id === variantId) ?? metadata.variants[0]
-  const figmaSnapshotSrc =
+  const figmaSnapshotPath =
     metadata.figmaFileKey && variant.figmaNodeId
       ? `${import.meta.env.BASE_URL}figma/${encodeURIComponent(entry.id)}/${encodeURIComponent(variant.id)}.png`
       : undefined
+  const figmaSnapshotSrc = figmaSnapshotPath
+    ? `${figmaSnapshotPath}${snapshotRetry > 0 ? `?retry=${snapshotRetry}` : ''}`
+    : undefined
   const figmaUrl =
     metadata.figmaFileKey && variant.figmaNodeId
       ? `https://www.figma.com/design/${encodeURIComponent(metadata.figmaFileKey)}?${new URLSearchParams({
@@ -25,7 +30,10 @@ export default function ComponentReview({ entry }: ComponentReviewProps) {
             : {}),
         })}`
       : undefined
-  const [unavailableSnapshot, setUnavailableSnapshot] = useState<string>()
+  const retryFigmaSnapshot = () => {
+    setUnavailableSnapshot(undefined)
+    setSnapshotRetry((retry) => retry + 1)
+  }
 
   return (
     <>
@@ -41,7 +49,10 @@ export default function ComponentReview({ entry }: ComponentReviewProps) {
                 name="variant"
                 value={id}
                 checked={id === variant.id}
-                onChange={() => setVariantId(id)}
+                onChange={() => {
+                  setVariantId(id)
+                  if (unavailableSnapshot) retryFigmaSnapshot()
+                }}
               />
               {name}
             </label>
@@ -67,9 +78,18 @@ export default function ComponentReview({ entry }: ComponentReviewProps) {
             ) : !figmaSnapshotSrc ? (
               <p>No Figma node is mapped to this variant.</p>
             ) : unavailableSnapshot === figmaSnapshotSrc ? (
-              <p role="status">
-                Figma snapshot unavailable. The latest deployment may not include this export.
-              </p>
+              <>
+                <p role="status">
+                  Figma snapshot unavailable. The latest deployment may not include this export.
+                </p>
+                <button
+                  className="review-snapshot-retry"
+                  type="button"
+                  onClick={retryFigmaSnapshot}
+                >
+                  Retry snapshot
+                </button>
+              </>
             ) : (
               <img
                 className="review-panel__snapshot"
