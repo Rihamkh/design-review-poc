@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node.js
@@ -36,6 +37,13 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Determine changed components from PR base and head
+        id: changed-components
+        run: node scripts/get-changed-components.mjs
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
       - name: Build PR revision
         run: npm run build
@@ -48,22 +56,34 @@ jobs:
           preview_root="$RUNNER_TEMP/pr-preview"
           mkdir -p "$preview_root/site" "$preview_root/components"
           cp -R dist/. "$preview_root/site/"
-          find src/components -mindepth 2 -maxdepth 2 -type f -name preview.json -print0 |
-            while IFS= read -r -d '' metadata; do
-              component="$(basename "$(dirname "$metadata")")"
-              mkdir -p "$preview_root/components/$component"
-              cp "$metadata" "$preview_root/components/$component/preview.json"
-            done
-          touch "$preview_root/components/.keep"
-          node -e 'const fs = require("node:fs"); const [file, number, sha, basePath] = process.argv.slice(1); fs.writeFileSync(file, `${JSON.stringify({ operation: "preview", pullRequest: Number(number), headSha: sha, basePath })}\n`)' \
-            "$preview_root/manifest.json" \
-            "$PR_NUMBER" \
-            "$PR_SHA" \
-            "$VITE_BASE_PATH"
+          node --input-type=module <<'NODE'
+          import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+          import path from 'node:path'
+
+          const previewRoot = process.env.PREVIEW_ROOT
+          const changedComponents = JSON.parse(process.env.CHANGED_COMPONENTS_JSON)
+          for (const component of changedComponents) {
+            const source = path.join('src', 'components', component, 'preview.json')
+            if (!existsSync(source)) continue
+            const destination = path.join(previewRoot, 'components', component)
+            mkdirSync(destination, { recursive: true })
+            copyFileSync(source, path.join(destination, 'preview.json'))
+          }
+          writeFileSync(path.join(previewRoot, 'components', '.keep'), '')
+          writeFileSync(path.join(previewRoot, 'manifest.json'), `${JSON.stringify({
+            operation: 'preview',
+            pullRequest: Number(process.env.PR_NUMBER),
+            headSha: process.env.PR_SHA,
+            basePath: process.env.VITE_BASE_PATH,
+            changedComponents,
+          })}\n`)
+          NODE
         env:
+          PREVIEW_ROOT: ${{ runner.temp }}/pr-preview
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_SHA: ${{ github.event.pull_request.head.sha }}
           VITE_BASE_PATH: /${{ github.event.repository.name }}/pr-${{ github.event.pull_request.number }}/
+          CHANGED_COMPONENTS_JSON: ${{ steps.changed-components.outputs.components }}
 
       - name: Upload static preview and metadata
         uses: actions/upload-artifact@v4
