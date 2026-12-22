@@ -5,6 +5,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      refresh_figma:
+        description: Force refresh all Figma snapshots
+        required: false
+        default: false
+        type: boolean
   workflow_run:
     workflows:
       - Build PR Preview
@@ -183,12 +189,16 @@ jobs:
         run: node trusted/scripts/fetch-pr-snapshots.mjs "$RUNNER_TEMP/pr-previews" "$RUNNER_TEMP/pr-snapshots"
         env:
           FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
+          FIGMA_CACHE_ROOT: ${{ github.workspace }}/pages/.figma-cache
+          FIGMA_REFRESH: ${{ inputs.refresh_figma || false }}
 
       - name: Fetch main Figma snapshots
         run: npm run figma:fetch
         working-directory: trusted
         env:
           FIGMA_TOKEN: ${{ secrets.FIGMA_TOKEN }}
+          FIGMA_CACHE_ROOT: ${{ github.workspace }}/pages/.figma-cache
+          FIGMA_REFRESH: ${{ inputs.refresh_figma || false }}
 
       - name: Build current main site
         run: npm run build

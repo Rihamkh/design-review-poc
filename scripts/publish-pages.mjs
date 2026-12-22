@@ -70,7 +70,7 @@ async function copyContents(source, destination) {
 
 async function prunePreviews(store, activePullRequests) {
   for (const entry of await readdir(store, { withFileTypes: true })) {
-    if (entry.name === '.git') continue
+    if (entry.name === '.git' || entry.name === '.figma-cache') continue
     const match = /^pr-(\d+)$/.exec(entry.name)
     const entryPath = path.join(store, entry.name)
     if (match && entry.isDirectory() && activePullRequests.has(Number(match[1]))) {
@@ -147,7 +147,7 @@ async function createArtifact(store, output) {
   await rm(output, { recursive: true, force: true })
   await mkdir(output, { recursive: true })
   for (const entry of await readdir(store)) {
-    if (entry === '.git') continue
+    if (entry === '.git' || entry === '.figma-cache') continue
     await cp(path.join(store, entry), path.join(output, entry), {
       recursive: true,
       force: true,
