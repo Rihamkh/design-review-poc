@@ -1,0 +1,30 @@
+{
+  "name": "Toggle",
+  "figmaFileKey": "UW2dTy7rRHJly1wxJ6o7dI",
+  "variants": [
+    {
+      "id": "off",
+      "name": "Off",
+      "figmaNodeId": "3:382",
+      "props": { "defaultChecked": false, "aria-label": "Toggle switch" }
+    },
+    {
+      "id": "on",
+      "name": "On",
+      "figmaNodeId": "3:384",
+      "props": { "defaultChecked": true, "aria-label": "Toggle switch" }
+    },
+    {
+      "id": "disabled-off",
+      "name": "Disabled Off",
+      "figmaNodeId": "3:381",
+      "props": { "defaultChecked": false, "disabled": true, "aria-label": "Toggle switch" }
+    },
+    {
+      "id": "disabled-on",
+      "name": "Disabled On",
+      "figmaNodeId": "3:383",
+      "props": { "defaultChecked": true, "disabled": true, "aria-label": "Toggle switch" }
+    }
+  ]
+}
