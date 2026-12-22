@@ -75,12 +75,12 @@ async function main() {
     listAll(`https://api.github.com/repos/${repository}/pulls?state=open&base=main&per_page=100`, token),
   ])
   const buildWorkflow = workflows.find(
-    (workflow) => workflow.path === '.github/workflows/deploy.yml' && workflow.state === 'active',
+    (workflow) => workflow.path === '.github/workflows/pr-preview-build.yml' && workflow.state === 'active',
   )
-  if (!buildWorkflow) fail('The trusted PR preview workflow was not found on the default branch.')
+  if (!buildWorkflow) fail('The PR preview build workflow was not found on the default branch.')
 
   const runs = await listAll(
-    `https://api.github.com/repos/${repository}/actions/workflows/${buildWorkflow.id}/runs?event=workflow_dispatch&per_page=100`,
+    `https://api.github.com/repos/${repository}/actions/workflows/${buildWorkflow.id}/runs?event=pull_request&status=success&per_page=100`,
     token,
     'workflow_runs',
   )
