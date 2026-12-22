@@ -16,7 +16,6 @@ permissions:
 
 jobs:
   validate-source:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -28,7 +27,12 @@ jobs:
       mode: ${{ steps.validate.outputs.mode }}
       artifact_name: ${{ steps.validate.outputs.artifact_name }}
     steps:
+      - name: Mark PR validation as not applicable
+        if: github.event_name != 'workflow_run'
+        run: echo "No PR artifact is expected for this deployment event."
+
       - name: Validate originating workflow, PR, revision, and artifact
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
         id: validate
         uses: actions/github-script@v7
         with:
